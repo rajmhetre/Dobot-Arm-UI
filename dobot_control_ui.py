@@ -13,6 +13,7 @@ import threading
 import time
 import tkinter as tk
 from tkinter import ttk, colorchooser
+from tkinter import font as tkfont
 
 import cv2
 import numpy as np
@@ -29,25 +30,59 @@ JOG_STEP_MM = 5              # distance moved per arrow-button click
 FRAME_WIDTH, FRAME_HEIGHT = 640, 480
 
 # =========================================================
-# COLOUR THEME
+# COLOUR THEME — "Aurora" dark theme
 # =========================================================
-COL_BG = "#1e1f2e"          # app background
-COL_PANEL = "#272a3d"       # card background
-COL_PANEL_ALT = "#2f3350"   # secondary card
-COL_TEXT = "#f2f2f7"
-COL_MUTED = "#9a9dbd"
-COL_ACCENT = "#7c5cff"       # purple accent
-COL_GREEN = "#2ecc71"
-COL_GREEN_DARK = "#1f9a54"
-COL_RED = "#ff5d5d"
-COL_RED_DARK = "#d43f3f"
+COL_BG = "#0b0e17"            # app background
+COL_PANEL = "#131826"         # card background
+COL_PANEL_ALT = "#1a2136"     # secondary / inset background
+COL_BORDER = "#232b42"        # hairline borders
+COL_TEXT = "#eef1fb"
+COL_MUTED = "#8891ab"
+
+COL_ACCENT = "#00e5c7"        # aurora teal (primary)
+COL_ACCENT_DARK = "#00b9a1"
+COL_ACCENT2 = "#ff4fa3"       # aurora pink (secondary / gradient partner)
+
+COL_GREEN = "#35d488"
+COL_GREEN_DARK = "#23a868"
+COL_RED = "#ff5d6c"
+COL_RED_DARK = "#e0404f"
 COL_BLUE = "#4da3ff"
 COL_BLUE_DARK = "#2f7fd6"
 COL_ORANGE = "#ffb454"
 COL_ORANGE_DARK = "#d9932f"
-COL_TEAL = "#39d6c4"
-COL_TEAL_DARK = "#26a596"
-COL_DISABLED = "#4a4d63"
+COL_TEAL = "#22d3c8"
+COL_TEAL_DARK = "#17a89f"
+COL_DISABLED = "#3a4054"
+
+FONT_FAMILY = "Segoe UI"
+FONT_MONO = "Consolas"
+
+
+# =========================================================
+# COLOUR / GRADIENT HELPERS
+# =========================================================
+def _hex_to_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _rgb_to_hex(rgb):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(c))) for c in rgb)
+
+
+def _lerp_color(c1, c2, t):
+    a, b = _hex_to_rgb(c1), _hex_to_rgb(c2)
+    return _rgb_to_hex(tuple(a[i] + (b[i] - a[i]) * t for i in range(3)))
+
+
+def _round_points(w, h, r):
+    r = min(r, w / 2, h / 2)
+    return [
+        r, 0, w - r, 0, w, 0, w, r,
+        w, h - r, w, h, w - r, h, r, h,
+        0, h, 0, h - r, 0, r, 0, 0,
+    ]
 
 
 # =========================================================
@@ -95,9 +130,7 @@ class ArmController:
             self.device.home()
 
     def move_to_pixel_target(self, cx, cy, frame_w, frame_h):
-        """Example helper: convert a detected object's pixel position
-        into a small arm nudge. Replace with your real pixel->mm
-        calibration (e.g. a homography from a calibration routine)."""
+     
         offset_x = (cx - frame_w / 2) / frame_w * JOG_STEP_MM * 2
         offset_y = (cy - frame_h / 2) / frame_h * JOG_STEP_MM * 2
         self.move_relative(dx=offset_y, dy=-offset_x)
@@ -121,7 +154,7 @@ class ArmController:
 # VISION HELPERS
 # =========================================================
 def detect_objects(frame):
- 
+
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
     edges = cv2.Canny(blurred, 50, 150)
@@ -172,46 +205,95 @@ def detect_color(frame, target_bgr, tolerance=25):
 
 
 # =========================================================
-# STYLE HELPERS
+# STYLE HELPERS — rounded, canvas-drawn widgets
 # =========================================================
-def make_button(parent, text, command, base, dark, width=16, state="normal"):
-    """A colourful flat button with a hover effect, since plain ttk
-    buttons don't take background colours well cross-platform."""
-    btn = tk.Button(
-        parent,
-        text=text,
-        command=command,
-        bg=base,
-        fg="#111111",
-        activebackground=dark,
-        activeforeground="#ffffff",
-        relief="flat",
-        bd=0,
-        padx=14,
-        pady=8,
-        width=width,
-        font=("Segoe UI", 10, "bold"),
-        cursor="hand2" if state == "normal" else "arrow",
-        state=state,
-        disabledforeground="#d8d8e6",
-    )
+class RoundedButton(tk.Canvas):
+    """A canvas-drawn pill/rounded button. Supports the same
+    .config(text=..., bg=..., state=...) calls a plain tk.Button
+    would, so it can be dropped in without touching call sites."""
 
-    def on_enter(_e):
-        if btn["state"] != "disabled":
-            btn.config(bg=dark)
+    def __init__(self, parent, text, command, base, dark,
+                 width=180, height=44, radius=16, fg="#0c0f16",
+                 font=(FONT_FAMILY, 10, "bold"), state="normal"):
+        parent_bg = parent["bg"] if "bg" in parent.keys() else COL_PANEL
+        super().__init__(parent, width=width, height=height,
+                          bg=parent_bg, highlightthickness=0, bd=0)
+        self.command = command
+        self.base = base
+        self.dark = dark
+        self.fg = fg
+        self.radius = radius
+        self.font = font
+        self.w = width
+        self.h = height
+        self._state = state
+        self._text = text
 
-    def on_leave(_e):
-        if btn["state"] != "disabled":
-            btn.config(bg=base)
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_click)
+        self._draw(self.base)
+        self.configure(cursor="hand2" if state == "normal" else "arrow")
 
-    btn.bind("<Enter>", on_enter)
-    btn.bind("<Leave>", on_leave)
-    return btn
+    def _draw(self, fill_color):
+        self.delete("all")
+        pts = _round_points(self.w, self.h, self.radius)
+        self.create_polygon(pts, smooth=True, fill=fill_color, outline=fill_color)
+        text_color = self.fg if self._state == "normal" else "#7d8399"
+        self.create_text(self.w / 2, self.h / 2, text=self._text,
+                          fill=text_color, font=self.font)
+
+    def _on_enter(self, _e):
+        if self._state == "normal":
+            self._draw(self.dark)
+
+    def _on_leave(self, _e):
+        if self._state == "normal":
+            self._draw(self.base)
+
+    def _on_click(self, _e):
+        if self._state == "normal" and self.command:
+            self.command()
+
+    def config(self, **kwargs):
+        text = kwargs.pop("text", None)
+        bg = kwargs.pop("bg", None)
+        state = kwargs.pop("state", None)
+        if bg is not None:
+            self.base = bg
+        if text is not None:
+            self._text = text
+        if state is not None:
+            self._state = state
+            self.configure(cursor="hand2" if state == "normal" else "arrow")
+        self._draw(self.base)
+        if kwargs:
+            super().config(**kwargs)
+
+    configure = config
 
 
-def card(parent, bg=COL_PANEL, **kwargs):
-    return tk.Frame(parent, bg=bg, highlightbackground="#3a3d59",
-                     highlightthickness=1, **kwargs)
+def make_button(parent, text, command, base, dark, width=180, height=44, state="normal"):
+    return RoundedButton(parent, text, command, base, dark,
+                          width=width, height=height, state=state)
+
+
+def card(parent, bg=COL_PANEL, accent=None, **kwargs):
+    """A card panel with a hairline border and an optional coloured
+    accent strip along the top edge for a bit of visual identity."""
+    outer = tk.Frame(parent, bg=bg, highlightbackground=COL_BORDER,
+                      highlightthickness=1, **kwargs)
+    if accent:
+        tk.Frame(outer, bg=accent, height=3).pack(fill="x", side="top")
+    return outer
+
+
+def section_title(parent, text, bg=COL_PANEL, accent=COL_ACCENT):
+    wrap = tk.Frame(parent, bg=bg)
+    tk.Frame(wrap, bg=accent, width=4, height=18).pack(side="left", padx=(0, 8))
+    tk.Label(wrap, text=text, bg=bg, fg=COL_TEXT,
+              font=(FONT_FAMILY, 12, "bold")).pack(side="left")
+    return wrap
 
 
 # =========================================================
@@ -246,26 +328,58 @@ class DobotUI:
     # UI LAYOUT
     # ---------------------------------------------------
     def _build_layout(self):
-        # ---- Header bar ----
-        header = tk.Frame(self.root, bg=COL_ACCENT, height=56)
+        # ---- Header bar (gradient, canvas-drawn) ----
+        header = tk.Canvas(self.root, height=64, highlightthickness=0, bg=COL_BG)
         header.pack(fill="x", side="top")
-        header.pack_propagate(False)
-        tk.Label(header, text="🤖  Dobot Vision & Control", bg=COL_ACCENT, fg="white",
-                 font=("Segoe UI", 16, "bold")).pack(side="left", padx=20, pady=10)
-
         mode_note = "SIMULATION MODE" if self.arm.simulated else f"CONNECTED · {DOBOT_PORT}"
-        tk.Label(header, text=mode_note, bg=COL_ACCENT, fg="#ecebff",
-                 font=("Segoe UI", 9, "bold")).pack(side="right", padx=20)
 
-  
+        def render_header(_event=None):
+            header.delete("all")
+            w = header.winfo_width()
+            h = header.winfo_height()
+            if w < 2:
+                return
+            steps = 48
+            for i in range(steps):
+                t = i / steps
+                color = _lerp_color(COL_ACCENT2, COL_ACCENT, t)
+                x0 = int(w * i / steps)
+                x1 = int(w * (i + 1) / steps) + 1
+                header.create_rectangle(x0, 0, x1, h, fill=color, outline=color)
+
+            header.create_text(24, h / 2, anchor="w",
+                                text="\u25c9  Dobot Vision & Control",
+                                fill="#08121a", font=(FONT_FAMILY, 17, "bold"))
+
+            badge_text = mode_note
+            badge_font = (FONT_FAMILY, 9, "bold")
+            text_w = badge_font_width(badge_text)
+            pad = 16
+            bw, bh = text_w + pad * 2, 26
+            bx1 = w - bw - 20
+            by1 = (h - bh) / 2
+            pts = _round_points(bw, bh, bh / 2)
+            pts = [pts[i] + (bx1 if i % 2 == 0 else by1) for i in range(len(pts))]
+            header.create_polygon(pts, smooth=True, fill="#08121a", outline="#08121a")
+            header.create_text(bx1 + bw / 2, by1 + bh / 2, text=badge_text,
+                                fill=COL_ACCENT, font=badge_font)
+
+        def badge_font_width(text):
+            f = tkfont.Font(family=FONT_FAMILY, size=9, weight="bold")
+            return f.measure(text)
+
+        header.bind("<Configure>", render_header)
+
+        # -----------------------------------------------
         # SCROLLABLE CONTAINER
-      
-       
+        # -----------------------------------------------
         scroll_container = tk.Frame(self.root, bg=COL_BG)
         scroll_container.pack(fill="both", expand=True)
 
         self.canvas = tk.Canvas(scroll_container, bg=COL_BG, highlightthickness=0)
-        scrollbar = tk.Scrollbar(scroll_container, orient="vertical", command=self.canvas.yview)
+        scrollbar = tk.Scrollbar(scroll_container, orient="vertical", command=self.canvas.yview,
+                                  bg=COL_PANEL_ALT, troughcolor=COL_BG,
+                                  activebackground=COL_ACCENT, highlightthickness=0, bd=0)
         self.canvas.configure(yscrollcommand=scrollbar.set)
 
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -299,97 +413,106 @@ class DobotUI:
         self.canvas.bind_all("<Button-5>", _on_mousewheel)      # Linux scroll down
 
         content = tk.Frame(body, bg=COL_BG)
-        content.pack(fill="both", expand=True, padx=16, pady=16)
+        content.pack(fill="both", expand=True, padx=18, pady=18)
 
         # =========================================================
         # LEFT CARD: camera + detection controls
         # =========================================================
-        left = card(content)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 14))
+        left = card(content, accent=COL_ACCENT)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 16))
 
-        tk.Label(left, text="Live Camera", bg=COL_PANEL, fg=COL_TEXT,
-                 font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=16, pady=(14, 6))
+        section_title(left, "Live Camera", accent=COL_ACCENT).pack(
+            anchor="w", padx=18, pady=(14, 10))
 
         video_wrap = tk.Frame(left, bg="#000000", highlightbackground=COL_ACCENT,
                                highlightthickness=2)
-        video_wrap.pack(padx=16)
+        video_wrap.pack(padx=18)
         self.video_label = tk.Label(video_wrap, bg="black")
         self.video_label.pack()
 
         self.status_var = tk.StringVar(value="Mode: Idle")
-        self.status_label = tk.Label(left, textvariable=self.status_var, bg=COL_PANEL,
-                                      fg=COL_MUTED, font=("Segoe UI", 10, "bold"))
-        self.status_label.pack(anchor="w", padx=16, pady=(10, 4))
+        status_wrap = tk.Frame(left, bg=COL_PANEL_ALT, highlightbackground=COL_BORDER,
+                                highlightthickness=1)
+        status_wrap.pack(anchor="w", padx=18, pady=(14, 6), fill="x")
+        self.status_label = tk.Label(status_wrap, textvariable=self.status_var, bg=COL_PANEL_ALT,
+                                      fg=COL_ACCENT, font=(FONT_FAMILY, 10, "bold"),
+                                      anchor="w", padx=12, pady=8)
+        self.status_label.pack(fill="x")
 
-        tk.Label(left, text="Detection Modes", bg=COL_PANEL, fg=COL_TEXT,
-                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16, pady=(12, 6))
+        tk.Frame(left, bg=COL_BORDER, height=1).pack(fill="x", padx=18, pady=(14, 14))
+
+        section_title(left, "Detection Modes", accent=COL_TEAL).pack(
+            anchor="w", padx=18, pady=(0, 10))
 
         detect_row = tk.Frame(left, bg=COL_PANEL)
-        detect_row.pack(padx=16, fill="x")
+        detect_row.pack(padx=18, fill="x")
 
-        self.obj_btn = make_button(detect_row, "▶ Object Detection", self.toggle_object_detection,
-                                    COL_GREEN, COL_GREEN_DARK, width=18)
-        self.obj_btn.grid(row=0, column=0, padx=(0, 8), pady=4, sticky="w")
+        self.obj_btn = make_button(detect_row, "\u25b6  Object Detection", self.toggle_object_detection,
+                                    COL_GREEN, COL_GREEN_DARK, width=220, height=46)
+        self.obj_btn.grid(row=0, column=0, padx=(0, 10), pady=6, sticky="w")
 
-        self.color_btn = make_button(detect_row, "▶ Colour Detection", self.toggle_color_detection,
-                                      COL_BLUE, COL_BLUE_DARK, width=18)
-        self.color_btn.grid(row=0, column=1, pady=4, sticky="w")
+        self.color_btn = make_button(detect_row, "\u25b6  Colour Detection", self.toggle_color_detection,
+                                      COL_BLUE, COL_BLUE_DARK, width=220, height=46)
+        self.color_btn.grid(row=0, column=1, pady=6, sticky="w")
 
-        self.aruco_btn = make_button(detect_row, "▶ ArUco Detection", self.toggle_aruco_detection,
-                                      COL_TEAL, COL_TEAL_DARK, width=18)
-        self.aruco_btn.grid(row=1, column=0, pady=(4, 8), sticky="w")
+        self.aruco_btn = make_button(detect_row, "\u25b6  ArUco Detection", self.toggle_aruco_detection,
+                                      COL_TEAL, COL_TEAL_DARK, width=220, height=46)
+        self.aruco_btn.grid(row=1, column=0, pady=(0, 10), sticky="w")
 
         pick_row = tk.Frame(left, bg=COL_PANEL)
-        pick_row.pack(padx=16, pady=(4, 10), fill="x")
-        pick_btn = make_button(pick_row, "🎨 Pick Target Colour", self.pick_color,
-                                COL_PANEL_ALT, "#3a3f66", width=18)
+        pick_row.pack(padx=18, pady=(4, 18), fill="x")
+        pick_btn = make_button(pick_row, "\U0001F3A8  Pick Target Colour", self.pick_color,
+                                COL_PANEL_ALT, "#262f4a", width=220, height=42)
         pick_btn.pack(side="left")
-        self.color_swatch = tk.Canvas(pick_row, width=28, height=28, bg="red",
+        self.color_swatch = tk.Canvas(pick_row, width=30, height=30, bg="red",
                                        highlightbackground=COL_TEXT, highlightthickness=1)
-        self.color_swatch.pack(side="left", padx=10)
+        self.color_swatch.pack(side="left", padx=12)
 
         # =========================================================
         # RIGHT CARD: arm controls
         # =========================================================
-        right = card(content, width=340)
+        right = card(content, accent=COL_ACCENT2, width=360)
         right.pack(side="left", fill="y")
         right.pack_propagate(False)
 
-        tk.Label(right, text="Arm Movement", bg=COL_PANEL, fg=COL_TEXT,
-                 font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=16, pady=(14, 10))
+        section_title(right, "Arm Movement", accent=COL_ACCENT2).pack(
+            anchor="w", padx=18, pady=(14, 12))
 
         jog_card = card(right, bg=COL_PANEL_ALT)
-        jog_card.pack(padx=16, pady=(0, 14), fill="x")
+        jog_card.pack(padx=18, pady=(0, 16), fill="x")
 
         jog = tk.Frame(jog_card, bg=COL_PANEL_ALT)
-        jog.pack(pady=14)
+        jog.pack(pady=16)
 
         def jog_btn(parent, text, cmd):
-            return make_button(parent, text, cmd, COL_BLUE, COL_BLUE_DARK, width=6)
+            return make_button(parent, text, cmd, COL_BLUE, COL_BLUE_DARK, width=68, height=48)
 
-        jog_btn(jog, "Y+", lambda: self.jog(dy=JOG_STEP_MM)).grid(row=0, column=1, pady=3)
-        jog_btn(jog, "X-", lambda: self.jog(dx=-JOG_STEP_MM)).grid(row=1, column=0, padx=3)
-        make_button(jog, "⌂ Home", self.go_home, COL_ACCENT, "#5f42d1", width=6).grid(row=1, column=1, padx=3)
-        jog_btn(jog, "X+", lambda: self.jog(dx=JOG_STEP_MM)).grid(row=1, column=2, padx=3)
-        jog_btn(jog, "Y-", lambda: self.jog(dy=-JOG_STEP_MM)).grid(row=2, column=1, pady=3)
+        jog_btn(jog, "Y+", lambda: self.jog(dy=JOG_STEP_MM)).grid(row=0, column=1, pady=4)
+        jog_btn(jog, "X-", lambda: self.jog(dx=-JOG_STEP_MM)).grid(row=1, column=0, padx=4)
+        make_button(jog, "\u2302", self.go_home, COL_ACCENT2, "#c93d84",
+                    width=68, height=48).grid(row=1, column=1, padx=4)
+        jog_btn(jog, "X+", lambda: self.jog(dx=JOG_STEP_MM)).grid(row=1, column=2, padx=4)
+        jog_btn(jog, "Y-", lambda: self.jog(dy=-JOG_STEP_MM)).grid(row=2, column=1, pady=4)
 
         z_row = tk.Frame(jog_card, bg=COL_PANEL_ALT)
-        z_row.pack(pady=(0, 14))
-        jog_btn(z_row, "Z+", lambda: self.jog(dz=JOG_STEP_MM)).pack(side="left", padx=6)
-        jog_btn(z_row, "Z-", lambda: self.jog(dz=-JOG_STEP_MM)).pack(side="left", padx=6)
+        z_row.pack(pady=(0, 16))
+        jog_btn(z_row, "Z+", lambda: self.jog(dz=JOG_STEP_MM)).pack(side="left", padx=8)
+        jog_btn(z_row, "Z-", lambda: self.jog(dz=-JOG_STEP_MM)).pack(side="left", padx=8)
 
-        self.gripper_btn = make_button(right, "✋ Gripper: Open", self.toggle_gripper,
-                                        COL_ORANGE, COL_ORANGE_DARK, width=20)
-        self.gripper_btn.pack(padx=16, pady=(0, 16))
+        self.gripper_btn = make_button(right, "\u270b  Gripper: Open", self.toggle_gripper,
+                                        COL_ORANGE, COL_ORANGE_DARK, width=270, height=46)
+        self.gripper_btn.pack(padx=18, pady=(0, 18))
 
-        tk.Label(right, text="Position", bg=COL_PANEL, fg=COL_TEXT,
-                 font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=16, pady=(4, 6))
+        tk.Frame(right, bg=COL_BORDER, height=1).pack(fill="x", padx=18, pady=(0, 16))
+
+        section_title(right, "Position", accent=COL_TEAL).pack(
+            anchor="w", padx=18, pady=(0, 8))
 
         pose_card = card(right, bg=COL_PANEL_ALT)
-        pose_card.pack(padx=16, fill="x")
+        pose_card.pack(padx=18, fill="x")
         self.pose_var = tk.StringVar(value=self._pose_text())
-        tk.Label(pose_card, textvariable=self.pose_var, bg=COL_PANEL_ALT, fg=COL_TEXT,
-                 font=("Consolas", 11), justify="left", padx=12, pady=10).pack(anchor="w")
+        tk.Label(pose_card, textvariable=self.pose_var, bg=COL_PANEL_ALT, fg=COL_ACCENT,
+                 font=(FONT_MONO, 11), justify="left", padx=14, pady=12).pack(anchor="w")
 
     def _pose_text(self):
         p = self.arm.pose
@@ -399,9 +522,9 @@ class DobotUI:
     # DETECTION BUTTON HANDLERS
     # ---------------------------------------------------
     def _reset_detection_buttons(self):
-        self.obj_btn.config(text="▶ Object Detection", bg=COL_GREEN)
-        self.color_btn.config(text="▶ Colour Detection", bg=COL_BLUE)
-        self.aruco_btn.config(text="▶ ArUco Detection", bg=COL_TEAL)
+        self.obj_btn.config(text="\u25b6  Object Detection", bg=COL_GREEN)
+        self.color_btn.config(text="\u25b6  Colour Detection", bg=COL_BLUE)
+        self.aruco_btn.config(text="\u25b6  ArUco Detection", bg=COL_TEAL)
 
     def toggle_object_detection(self):
         if self.mode == "object":
@@ -411,7 +534,7 @@ class DobotUI:
         else:
             self._reset_detection_buttons()
             self.mode = "object"
-            self.obj_btn.config(text="■ Stop Object Detection", bg=COL_RED)
+            self.obj_btn.config(text="\u25a0  Stop Object Detection", bg=COL_RED)
             self.status_var.set("Mode: Object Detection")
 
     def toggle_color_detection(self):
@@ -422,7 +545,7 @@ class DobotUI:
         else:
             self._reset_detection_buttons()
             self.mode = "color"
-            self.color_btn.config(text="■ Stop Colour Detection", bg=COL_RED)
+            self.color_btn.config(text="\u25a0  Stop Colour Detection", bg=COL_RED)
             self.status_var.set("Mode: Colour Detection")
 
     def toggle_aruco_detection(self):
@@ -433,7 +556,7 @@ class DobotUI:
         else:
             self._reset_detection_buttons()
             self.mode = "aruco"
-            self.aruco_btn.config(text="■ Stop ArUco Detection", bg=COL_RED)
+            self.aruco_btn.config(text="\u25a0  Stop ArUco Detection", bg=COL_RED)
             self.status_var.set("Mode: ArUco Detection")
 
     def pick_color(self):
@@ -456,8 +579,8 @@ class DobotUI:
 
     def toggle_gripper(self):
         state = self.arm.toggle_gripper()
-        icon = "✋" if state == "open" else "✊"
-        self.gripper_btn.config(text=f"{icon} Gripper: {state.capitalize()}")
+        icon = "\u270b" if state == "open" else "\u270a"
+        self.gripper_btn.config(text=f"{icon}  Gripper: {state.capitalize()}")
 
     # ---------------------------------------------------
     # VIDEO LOOP (runs in background thread)

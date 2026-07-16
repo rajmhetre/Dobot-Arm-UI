@@ -5,9 +5,6 @@ a live computer-vision pipeline. Provides jog controls for the arm, and a
 switchable set of camera-based detection modes (object, colour, ArUco
 markers).
 
-> Tip: add a screenshot of the running app here once you have one —
->  — GitHub renders it automatically.
-
 ## Features
 
 - **Live camera feed** with a resizable, scrollable window layout
@@ -120,7 +117,7 @@ In `aruco_detection.py`:
 ## Roadmap / known placeholders
 
 - [ ] Replace contour-based object detection with a trained model
-- [ ] Camera calibration workflow for ArUco pose estimation
+- [ ] Camera calibration workflow for ArUcgio pose estimation
 - [ ] Wire detected object/marker positions into actual arm movement
       (`ArmController.move_to_pixel_target()` exists but isn't auto-triggered)
 
